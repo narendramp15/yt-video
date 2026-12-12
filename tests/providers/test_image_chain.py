@@ -97,6 +97,53 @@ def test_cloudflare_decodes_fixture_and_resizes():
     assert seen["headers"]["Authorization"] == "Bearer tok"
 
 
+KLEIN = "@cf/black-forest-labs/flux-2-klein-4b"
+
+
+def _klein_request(width, height):
+    """Generate with FLUX.2 klein against a stub; return (image bytes, captured request)."""
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36), (10, 120, 200)).save(buf, "PNG")
+    payload = {"success": True, "result": {"image": base64.b64encode(buf.getvalue()).decode()}}
+    seen = {}
+
+    def fake_post(url, **kwargs):
+        seen.update(url=url, **kwargs)
+        return _Resp(payload=payload)
+
+    data = CloudflareProvider("acct", "tok", KLEIN, http_post=fake_post).generate("a bull", width, height, 7)
+    return data, seen
+
+
+def test_cloudflare_flux2_posts_multipart_with_native_size():
+    data, seen = _klein_request(1920, 1080)
+    assert Image.open(io.BytesIO(data)).size == (1920, 1080)
+    assert seen["url"].endswith(f"/accounts/acct/ai/run/{KLEIN}")
+    assert seen["headers"] == {"Authorization": "Bearer tok"}
+    assert "json" not in seen
+    assert seen["files"] == {
+        "prompt": (None, "a bull"), "width": (None, "1920"), "height": (None, "1080"), "seed": (None, "7"),
+    }
+
+
+def test_cloudflare_flux2_clamps_request_but_returns_requested_size():
+    data, seen = _klein_request(2400, 100)
+    assert (seen["files"]["width"], seen["files"]["height"]) == ((None, "1920"), (None, "256"))
+    assert Image.open(io.BytesIO(data)).size == (2400, 100)
+
+
+def test_cloudflare_api_error_payload_returns_none():
+    resp = _Resp(payload={"success": False, "errors": [{"code": 5006}], "result": None})
+    assert CloudflareProvider("a", "t", KLEIN, http_post=lambda *a, **k: resp).generate("p", 10, 10, 1) is None
+
+
+def test_build_chain_passes_cloudflare_model(settings):
+    settings.image_providers = ["cloudflare"]
+    assert build_image_chain(settings).providers[0].model.endswith("flux-1-schnell")
+    settings.cloudflare_image_model = KLEIN
+    assert build_image_chain(settings).providers[0].model == KLEIN
+
+
 def test_cloudflare_error_returns_none():
     def boom(url, headers=None, json=None, timeout=None):
         raise ConnectionError("down")

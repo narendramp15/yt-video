@@ -109,7 +109,9 @@ def build_image_chain(settings: Settings, ledger: CostLedger | None = None, run_
                 min_interval_s=settings.pollinations_min_interval_s,
             ))
         elif name == "cloudflare":
-            providers.append(CloudflareProvider(settings.cloudflare_account_id, settings.cloudflare_api_token))
+            providers.append(CloudflareProvider(
+                settings.cloudflare_account_id, settings.cloudflare_api_token, settings.cloudflare_image_model,
+            ))
         elif name == "placeholder":
             providers.append(PlaceholderProvider())
         elif name == "openai":

@@ -115,7 +115,7 @@ Default chain: `IMAGE_PROVIDERS=pollinations,cloudflare,placeholder`. Providers 
 | Provider | Notes |
 |---|---|
 | `pollinations` | Free tier: **1 image / 45 s / IP**, **1024x576 cap**, **logo watermark**. A `POLLINATIONS_KEY` removes all three (the min interval becomes 0). `POLLINATIONS_MIN_INTERVAL_S` sets the free-tier spacing. |
-| `cloudflare` | Workers AI free tier. Needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. |
+| `cloudflare` | Workers AI free tier. Needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Default model is FLUX.1 schnell; set `CLOUDFLARE_IMAGE_MODEL=@cf/black-forest-labs/flux-2-klein-4b` for native 1920x1080 (only ~30 free images/day). |
 | `openai` | Paid; opt-in only (`OPENAI_IMAGE_MODEL`, `OPENAI_IMAGE_QUALITY`). |
 | `placeholder` | Offline PIL gradient; last resort. |
 
@@ -204,6 +204,7 @@ Only one unfinished run exists at a time; use `--new` or `--restart` to move on.
 | `IMAGE_PROVIDERS` | `pollinations,cloudflare,placeholder` | Image chain |
 | `POLLINATIONS_MODEL` / `POLLINATIONS_KEY` / `POLLINATIONS_MIN_INTERVAL_S` | `flux` / none / `45` | Pollinations |
 | `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | none | Cloudflare Workers AI |
+| `CLOUDFLARE_IMAGE_MODEL` | `@cf/black-forest-labs/flux-1-schnell` | Cloudflare image model |
 | `EDGE_TTS_VOICE` / `EDGE_TTS_RATE` / `EDGE_TTS_PITCH` | `en-IN-NeerjaNeural` / `-8%` / `+1Hz` | Voice |
 | `PACKAGING_REQUIRE_APPROVAL` | `false` | Gate public uploads (exit code 3) |
 | `CHANNEL_PRIMARY_NICHE` | none | Comma-separated niche keywords |
