@@ -105,3 +105,61 @@ def test_generate_voice_rejects_empty_text(tmp_path, text):
     with pytest.raises(ValueError, match="empty"):
         tts.generate_voice(text, out, Settings(_env_file=None), {})
     assert not out.exists()
+
+
+def _flaky_edge(monkeypatch, failures):
+    """Replace the Edge network call: the first ``failures`` calls fail, the rest write audio."""
+    from yt_video.providers import tts
+
+    texts, sleeps = [], []
+
+    async def fake_save(text, voice, out, rate, pitch):
+        texts.append(text)
+        if len(texts) <= failures:
+            raise RuntimeError("No audio was received.")
+        out.write_bytes(f"<{text}>".encode())
+
+    monkeypatch.setattr(tts, "_edge_save", fake_save)
+    monkeypatch.setattr(tts, "_sleep", sleeps.append, raising=False)
+    monkeypatch.setattr(tts, "_normalize_audio", lambda p: None)
+    return texts, sleeps
+
+
+def test_edge_tts_recovers_from_transient_failure_without_openai(tmp_path, monkeypatch):
+    from yt_video.providers import tts
+    from yt_video.settings import Settings
+
+    def paid_call(*a, **k):
+        raise AssertionError("paid OpenAI fallback used")
+
+    _, sleeps = _flaky_edge(monkeypatch, failures=2)
+    monkeypatch.setattr(tts, "_generate_openai", paid_call)
+    out = tts.generate_voice("Hello world.", tmp_path / "v.mp3", Settings(_env_file=None), {})
+    assert out.read_bytes() == b"<Hello world.>"
+    assert sleeps == [5, 10]
+
+
+def test_edge_tts_falls_back_to_openai_after_three_attempts(tmp_path, monkeypatch):
+    from yt_video.providers import tts
+    from yt_video.settings import Settings
+
+    texts, sleeps = _flaky_edge(monkeypatch, failures=99)
+    monkeypatch.setattr(tts, "_generate_openai", lambda text, out, *a: out.write_bytes(b"paid"))
+    out = tts.generate_voice("Hello world.", tmp_path / "v.mp3", Settings(_env_file=None), {})
+    assert out.read_bytes() == b"paid"
+    assert len(texts) == 3
+    assert sleeps == [5, 10]  # no pointless wait after the last attempt
+
+
+def test_edge_tts_retries_only_the_failed_chunk(tmp_path, monkeypatch):
+    from yt_video.providers import tts
+    from yt_video.settings import Settings
+
+    texts, _ = _flaky_edge(monkeypatch, failures=1)
+    monkeypatch.setattr(tts, "_EDGE_CHUNK_CHARS", 12)
+    monkeypatch.setattr(
+        tts, "_concat_mp3", lambda parts, out: out.write_bytes(b"".join(p.read_bytes() for p in parts))
+    )
+    out = tts.generate_voice("First one. Second one.", tmp_path / "v.mp3", Settings(_env_file=None), {})
+    assert out.read_bytes() == b"<First one.><Second one.>"
+    assert texts == ["First one.", "First one.", "Second one."]
