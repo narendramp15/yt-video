@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from yt_video.logging import get_logger
@@ -22,6 +23,9 @@ OPENAI_TTS_VOICE = "alloy"
 OPENAI_TTS_USD_PER_M_CHARS = 15.00
 _OPENAI_TTS_LIMIT = 4096
 _EDGE_CHUNK_CHARS = 2800
+_EDGE_ATTEMPTS = 3
+_EDGE_BACKOFF_S = 5
+_sleep = time.sleep
 
 _BASE_REPLACEMENTS = {
     "NIFTY 50": "Nifty Fifty",
@@ -123,6 +127,23 @@ async def _edge_save(text: str, voice: str, out: Path, rate: str, pitch: str) ->
     await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(str(out))
 
 
+def _edge_save_with_retry(text: str, voice: str, out: Path, rate: str, pitch: str) -> None:
+    """Edge TTS fails intermittently ("No audio was received"); retry before paying OpenAI."""
+    for attempt in range(1, _EDGE_ATTEMPTS + 1):
+        try:
+            asyncio.run(_edge_save(text, voice, out, rate, pitch))
+            return
+        except Exception as exc:
+            if attempt == _EDGE_ATTEMPTS:
+                raise
+            delay = _EDGE_BACKOFF_S * attempt
+            log.warning(
+                "Edge TTS attempt %d/%d failed (%s); retrying in %ds",
+                attempt, _EDGE_ATTEMPTS, exc, delay,
+            )
+            _sleep(delay)
+
+
 def _concat_mp3(parts: list[Path], out_path: Path) -> None:
     concat_list = out_path.with_suffix(".concat.txt")
     try:
@@ -147,12 +168,12 @@ def _generate_edge(text: str, out_path: Path, settings: Settings) -> None:
     if not chunks:
         raise ValueError("empty text after cleaning")
     if len(chunks) == 1:
-        asyncio.run(_edge_save(chunks[0], voice, out_path, rate, pitch))
+        _edge_save_with_retry(chunks[0], voice, out_path, rate, pitch)
         return
     parts = [out_path.with_name(f"{out_path.stem}._chunk{i}.mp3") for i in range(len(chunks))]
     try:
         for chunk, part in zip(chunks, parts):
-            asyncio.run(_edge_save(chunk, voice, part, rate, pitch))
+            _edge_save_with_retry(chunk, voice, part, rate, pitch)
         _concat_mp3(parts, out_path)
     finally:
         for part in parts:
@@ -206,7 +227,7 @@ def generate_voice(
     try:
         _generate_edge(cleaned, out_path, settings)
     except Exception as exc:
-        log.warning("Edge TTS failed (%s); falling back to OpenAI TTS", exc)
+        log.warning("Edge TTS failed after retries (%s); falling back to OpenAI TTS", exc)
         _generate_openai(cleaned, out_path, settings, ledger, run_id, "edge_tts_failed")
     _normalize_audio(out_path)
     return out_path
