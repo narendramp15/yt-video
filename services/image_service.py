@@ -6,14 +6,19 @@ an ordered list tried per image; the first valid result wins. The PIL gradient
 is always the final offline fallback, so generation never hard-fails.
 
   Providers (config.IMAGE_PROVIDERS):
-    pollinations  — FREE, no API key  (default)
+    pollinations  — FREE, no API key  (default; free tier caps output at
+                    768x768 in area, so 1920x1080 comes back ~1024x576)
+    cloudflare    — Cloudflare Workers AI, FLUX.2 [klein] 4B, native up to
+                    1920x1920 (needs CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN;
+                    10,000 free neurons/day, then $0.011 per 1,000 on Workers Paid)
     openai        — PAID, gpt-image-1 / DALL-E  (needs OPENAI_API_KEY)
   Final fallback:
     PIL gradient  — locally generated, offline, always works
 
 Default chain is free (Pollinations → PIL gradient), so the pipeline costs $0
-unless you opt a paid provider into IMAGE_PROVIDERS, e.g.:
-    IMAGE_PROVIDERS=openai,pollinations   # paid OpenAI first, free fallback
+unless you opt another provider into IMAGE_PROVIDERS, e.g.:
+    IMAGE_PROVIDERS=cloudflare,pollinations   # full-HD Cloudflare first, free fallback
+    IMAGE_PROVIDERS=openai,pollinations       # paid OpenAI first, free fallback
 
 Add another service by registering a `_fetch_<name>` provider in
 _IMAGE_PROVIDERS — the retry/validate/cache orchestration is provider-agnostic.
@@ -144,6 +149,64 @@ def _fetch_pollinations(prompt: str, width: int, height: int, seed: int) -> byte
         return None
 
 
+# Cloudflare Workers AI caps FLUX.2 [klein] width/height at 256-1920 px.
+_CF_MIN_DIM = 256
+_CF_MAX_DIM = 1920
+
+
+def _fetch_cloudflare(prompt: str, width: int, height: int, seed: int) -> bytes | None:
+    """Cloudflare Workers AI — FLUX.2 [klein] 4B by default.
+
+    Renders 1920x1080 natively (each side 256-1920). Free up to 10,000
+    neurons/day per account; beyond that billed on the Workers Paid plan.
+    The REST endpoint takes multipart/form-data and returns a base64 image.
+    """
+    account_id = config.CLOUDFLARE_ACCOUNT_ID
+    token = config.CLOUDFLARE_API_TOKEN
+    if not account_id or not token:
+        logger.warning(
+            "  cloudflare image provider enabled but CLOUDFLARE_ACCOUNT_ID / "
+            "CLOUDFLARE_API_TOKEN not set — skipping"
+        )
+        return None
+
+    import base64
+
+    model = config.CLOUDFLARE_IMAGE_MODEL
+    w = max(_CF_MIN_DIM, min(_CF_MAX_DIM, int(width)))
+    h = max(_CF_MIN_DIM, min(_CF_MAX_DIM, int(height)))
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
+    # (None, value) tuples make requests send plain multipart form fields.
+    fields = {
+        "prompt": (None, prompt),
+        "width":  (None, str(w)),
+        "height": (None, str(h)),
+        "seed":   (None, str(seed)),
+    }
+    try:
+        response = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            files=fields,
+            timeout=120,
+        )
+        if response.status_code == 429:
+            logger.warning("  cloudflare: rate limited or daily free neurons used up (429)")
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, dict) and payload.get("success") is False:
+            raise ValueError(f"API error: {payload.get('errors')}")
+        result = payload.get("result", payload) if isinstance(payload, dict) else {}
+        b64 = result.get("image") if isinstance(result, dict) else None
+        if not b64:
+            raise ValueError("response had no image field")
+        return base64.b64decode(b64)
+    except Exception as exc:
+        logger.warning(f"  cloudflare fetch failed: {exc}")
+        return None
+
+
 def _openai_image_size(width: int, height: int) -> str:
     """Map requested dims to the nearest size the OpenAI Images API supports.
 
@@ -202,6 +265,7 @@ def _fetch_openai(prompt: str, width: int, height: int, seed: int) -> bytes | No
 # Registry: provider name (as used in config.IMAGE_PROVIDERS) → fetcher.
 _IMAGE_PROVIDERS: dict[str, "callable[[str, int, int, int], bytes | None]"] = {
     "pollinations": _fetch_pollinations,
+    "cloudflare":   _fetch_cloudflare,
     "openai":       _fetch_openai,
 }
 
@@ -215,6 +279,8 @@ def _provider_cache_tag() -> str:
             parts.append(f"openai-{config.OPENAI_IMAGE_MODEL}-{config.OPENAI_IMAGE_QUALITY}")
         elif name == "pollinations":
             parts.append(f"pollinations-{config.POLLINATIONS_MODEL}")
+        elif name == "cloudflare":
+            parts.append(f"cloudflare-{config.CLOUDFLARE_IMAGE_MODEL}")
         else:
             parts.append(name)
     return ",".join(parts) or "none"
@@ -422,7 +488,7 @@ def generate_scene_image(
         return out_path
 
     sym = symbol or os.path.splitext(filename)[0].split("_")[0].upper()
-    logger.warning("Pollinations.ai unavailable — using PIL gradient fallback…")
+    logger.warning("All image providers unavailable — using PIL gradient fallback…")
     return _generate_gradient_fallback(sym, out_path, width, height)
 
 

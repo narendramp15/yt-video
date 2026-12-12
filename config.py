@@ -20,6 +20,8 @@ Optional .env keys:
   EDGE_TTS_RATE         — speaking rate, e.g. -8% (slightly slower = more human)
   EDGE_TTS_PITCH        — pitch shift, e.g. +1Hz
   POLLINATIONS_MODEL    — image generation model: flux-realism (default) | flux | turbo
+  IMAGE_PROVIDERS       — image provider chain, e.g. cloudflare,pollinations
+  CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN — Workers AI images (full HD)
   LOWER_THIRDS_ENABLED  — scene label lower-thirds (default: false — less template look)
   SHORTS_ENABLED        — render + upload Shorts from shorts_script (default: true)
   BURN_CAPTIONS_ENABLED — burn Whisper captions into long-form MP4 (default: true)
@@ -125,10 +127,13 @@ class Config:
     # IMAGE_PROVIDERS is an ordered, comma-separated chain tried per image;
     # the first provider that returns a valid image wins. The PIL gradient is
     # always the final offline fallback, so the pipeline never hard-fails.
-    #   pollinations  — FREE, no key (default)
+    #   pollinations  — FREE, no key (default); free tier caps at 768x768 area
+    #   cloudflare    — Workers AI FLUX.2 [klein] 4B, native 1920x1080;
+    #                   needs CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN
     #   openai        — PAID (gpt-image-1 / DALL-E); needs OPENAI_API_KEY
     # Examples:
     #   IMAGE_PROVIDERS=pollinations            # free only (default)
+    #   IMAGE_PROVIDERS=cloudflare,pollinations # full HD first, free fallback
     #   IMAGE_PROVIDERS=openai,pollinations     # paid OpenAI first, free fallback
     # NOTE: DeepSeek has NO image-generation API, so it cannot be an image
     # provider here. To add another service (Stability, Gemini, …) register a
@@ -144,6 +149,15 @@ class Config:
     # Models: flux-realism (default — less AI-art look), flux, turbo
     POLLINATIONS_MODEL = os.getenv("POLLINATIONS_MODEL", "flux-realism")
     POLLINATIONS_KEY   = os.getenv("POLLINATIONS_KEY")
+
+    # Cloudflare Workers AI image provider — only used when 'cloudflare' is in
+    # IMAGE_PROVIDERS. Token needs the "Workers AI" (Read) permission.
+    # Free: 10,000 neurons/day; beyond that $0.011 per 1,000 on Workers Paid.
+    CLOUDFLARE_ACCOUNT_ID  = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    CLOUDFLARE_API_TOKEN   = os.getenv("CLOUDFLARE_API_TOKEN")
+    CLOUDFLARE_IMAGE_MODEL = os.getenv(
+        "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-2-klein-4b"
+    )
 
     # OpenAI image provider (paid) — only used when 'openai' is in IMAGE_PROVIDERS.
     # Reuses OPENAI_API_KEY. quality is model-specific:
