@@ -38,3 +38,24 @@ def test_align_scenes_falls_back_to_proportional_without_words():
 
 def test_align_scenes_no_markers_is_empty():
     assert align_scenes([], "just narration", 10.0) == {}
+
+
+HOOK = "He shouted on the train and everybody turned around to stare at him.\n"
+
+
+def test_first_scene_covers_the_spoken_hook():
+    """A cold open before the first marker must not shift every later picture."""
+    hook = HOOK.split()
+    words = [{"word": t, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, t in enumerate(hook)]
+    shift = len(hook) * 0.5
+    words += [{**w, "start": w["start"] + shift, "end": w["end"] + shift} for w in _words()]
+    starts = align_scenes(words, HOOK + SCRIPT, 27.0)
+    assert starts["intro"] == 0.0
+    assert starts["s1"] == shift + 4.5
+
+
+def test_proportional_timeline_counts_the_spoken_hook():
+    plain = align_scenes([], SCRIPT, 20.0)
+    hooked = align_scenes([], HOOK + SCRIPT, 20.0)
+    assert hooked["intro"] == 0.0
+    assert hooked["s1"] > plain["s1"]

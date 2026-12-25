@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from yt_video.media.music import add_background_music
 from yt_video.settings import PROJECT_ROOT, Settings
 from yt_video.logging import get_logger
 
@@ -22,29 +23,7 @@ if TYPE_CHECKING:  # pragma: no cover
 logger = get_logger(__name__)
 
 _W, _H = 1920, 1080
-_SUPPORTED_MUSIC_EXTENSIONS = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 _FALLBACK_BACKGROUND = PROJECT_ROOT / "assets" / "background.mp4"
-
-
-def _resolve_background_music_path(settings: Settings) -> Path | None:
-    if not settings.background_music_enabled:
-        return None
-
-    track = settings.background_music_track
-    if track:
-        if Path(track).is_file():
-            return Path(track)
-        logger.warning("Configured background music track not found: %s", track)
-
-    music_dir = settings.background_music_dir
-    if not music_dir or not Path(music_dir).is_dir():
-        return None
-
-    tracks = [
-        p for p in sorted(Path(music_dir).iterdir())
-        if p.is_file() and p.suffix.lower() in _SUPPORTED_MUSIC_EXTENSIONS
-    ]
-    return tracks[0] if tracks else None
 
 
 # ---------------------------------------------------------------------------
@@ -407,10 +386,7 @@ def create_video(
     ``timeline`` maps scene label -> start second. Chapter cards, intro card,
     lower thirds and caption burn-in follow the ``settings`` toggles.
     """
-    from moviepy import (
-        AudioFileClip, CompositeAudioClip, CompositeVideoClip,
-        afx, concatenate_audioclips,
-    )
+    from moviepy import AudioFileClip, CompositeVideoClip
     from moviepy.audio.fx import AudioFadeIn, AudioFadeOut
 
     voice_path = Path(voice_path)
@@ -419,8 +395,10 @@ def create_video(
         raise FileNotFoundError(f"Voice file not found: {voice_path}")
 
     logger.info("Loading voice audio...")
-    voice = AudioFileClip(str(voice_path))
-    voice = voice.with_effects([AudioFadeIn(0.5), AudioFadeOut(0.5)])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    mix_path = out_path.with_suffix(".mix.wav")
+    source = AudioFileClip(str(add_background_music(voice_path, mix_path, settings)))
+    voice = source.with_effects([AudioFadeIn(0.5), AudioFadeOut(0.5)])
     duration = voice.duration
     logger.info("Voice duration: %.1fs  (source: %s)", duration, voice_path)
 
@@ -475,29 +453,23 @@ def create_video(
     final_video = CompositeVideoClip([bg] + overlays, size=(_W, _H)) if overlays else bg
     logger.info("Compositing: background + %d overlay layer(s)", len(overlays))
 
-    # 4. Audio mix: voice + ducked background music
-    music_path = _resolve_background_music_path(settings)
-    if music_path:
-        logger.info("Mixing background music: %s", music_path)
-        music = AudioFileClip(str(music_path))
-        if music.duration < duration:
-            loops = int(duration / music.duration) + 1
-            music = concatenate_audioclips([music] * loops).subclipped(0, duration)
-        else:
-            music = music.subclipped(0, duration)
-        music = music.with_effects([afx.MultiplyVolume(0.08)])
-        final_audio = CompositeAudioClip([voice, music])
-    else:
-        logger.info("No background music track found - using voice only")
-        final_audio = voice
+    final_video = final_video.with_audio(voice)
 
-    final_video = final_video.with_audio(final_audio)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     logger.info("Rendering %s (this may take a few minutes)...", out_path)
-    final_video.write_videofile(str(out_path), fps=24, codec="libx264", audio_codec="aac")
+    try:
+        final_video.write_videofile(str(out_path), fps=24, codec="libx264", audio_codec="aac")
+    finally:
+        source.close()  # Windows cannot delete the mix while it is open
+        _remove_mix(mix_path)
     logger.info("Video rendering complete -> %s", out_path)
     return out_path
+
+
+def _remove_mix(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not delete temporary audio %s: %s", path, exc)
 
 
 SHORTS_MAX_DURATION_S = 175.0  # YouTube Shorts allow up to 3 minutes
@@ -571,18 +543,22 @@ def create_shorts_video(
 ) -> Path:
     """Assemble a vertical Shorts video (1080x1920) from shorts voice + scene stills.
 
-    Captions are always burned in for mute feed viewing (``settings`` is accepted
-    for interface symmetry with :func:`create_video`).
+    Captions are always burned in for mute feed viewing.
     """
-    del settings
     voice_path = Path(voice_path)
     out_path = Path(out_path)
     if not voice_path.exists():
         raise FileNotFoundError(f"Shorts voice not found: {voice_path}")
 
-    final_video = _build_shorts_composite(voice_path, scene_images, captions)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    mix_path = out_path.with_suffix(".mix.wav")
+    audio_path = add_background_music(voice_path, mix_path, settings)
+    final_video = _build_shorts_composite(audio_path, scene_images, captions)
     logger.info("Rendering Shorts -> %s ...", out_path)
-    final_video.write_videofile(str(out_path), fps=24, codec="libx264", audio_codec="aac")
+    try:
+        final_video.write_videofile(str(out_path), fps=24, codec="libx264", audio_codec="aac")
+    finally:
+        final_video.audio.close()  # Windows cannot delete the mix while it is open
+        _remove_mix(mix_path)
     logger.info("Shorts render complete -> %s", out_path)
     return out_path

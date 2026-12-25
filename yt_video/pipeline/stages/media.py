@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from yt_video import llm_tasks
-from yt_video.domain.captions import load_caption_cues, words_to_srt
+from yt_video.domain.captions import load_caption_cues, use_script_words, words_to_srt
 from yt_video.domain.packaging import scene_titles_from_script
 from yt_video.domain.sync import align_scenes
 from yt_video.domain.text import scene_labels, scene_texts, strip_scene_markers
@@ -150,7 +150,10 @@ class TranscribeStage:
         log.info("audio duration: %.1fs", duration)
         words: list[dict] = []
         try:
-            words = transcribe_words(voice_path, ctx.settings, ctx.ledger, ctx.run.id)
+            words = use_script_words(
+                transcribe_words(voice_path, ctx.settings, ctx.ledger, ctx.run.id),
+                strip_scene_markers(script.long_script),
+            )
             _write_transcript(words, transcript_path, srt_path)
         except Exception as exc:  # noqa: BLE001 - v1 falls back to proportional timing
             log.warning("Whisper refinement skipped (%s); using proportional timing", exc)
@@ -165,8 +168,9 @@ class TranscribeStage:
             t_path = ctx.run.path(f"{slug}_shorts_transcript.json")
             s_path = ctx.run.path(f"{slug}_shorts.srt")
             try:
-                shorts_words = transcribe_words(
-                    Path(shorts_voice), ctx.settings, ctx.ledger, ctx.run.id
+                shorts_words = use_script_words(
+                    transcribe_words(Path(shorts_voice), ctx.settings, ctx.ledger, ctx.run.id),
+                    strip_scene_markers(script.shorts_script),
                 )
                 _write_transcript(shorts_words, t_path, s_path)
                 shorts_transcript, shorts_srt = t_path, s_path
@@ -221,7 +225,7 @@ class RenderStage:
             scene_labels=labels,
             scene_titles=titles,
             topic=sel.title,
-            angle=sel.angle,
+            angle="",  # a brief for the script writer, not text for the intro card
             voice_path=Path(voice["voice_path"]),
             out_path=video_path,
             captions=load_caption_cues(Path(tr["transcript_path"])),

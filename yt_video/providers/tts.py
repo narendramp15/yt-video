@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from yt_video.logging import get_logger
@@ -22,6 +23,10 @@ OPENAI_TTS_VOICE = "alloy"
 OPENAI_TTS_USD_PER_M_CHARS = 15.00
 _OPENAI_TTS_LIMIT = 4096
 _EDGE_CHUNK_CHARS = 2800
+_EDGE_ATTEMPTS = 3
+_SILENCE_DB = -45
+_EDGE_BACKOFF_S = 5
+_sleep = time.sleep
 
 _BASE_REPLACEMENTS = {
     "NIFTY 50": "Nifty Fifty",
@@ -93,14 +98,24 @@ def _normalize_prosody(value: str, unit: str) -> str:
     return raw
 
 
-def _normalize_audio(path: Path) -> None:
-    """Normalize to -14 LUFS via ffmpeg loudnorm. Non-fatal if unavailable."""
+def _normalize_audio(path: Path, max_pause_s: float = 0.0) -> None:
+    """Normalize to -14 LUFS and shorten pauses to ``max_pause_s`` (0 keeps them).
+
+    Edge TTS rests about 0.85 s after every sentence whatever the speaking rate,
+    which makes a script of short sentences drag. Non-fatal if ffmpeg is unavailable.
+    """
+    filters = "loudnorm=I=-14:TP=-2:LRA=11"
+    if max_pause_s > 0:
+        filters += (
+            f",silenceremove=stop_periods=-1:stop_duration={max_pause_s}"
+            f":stop_threshold={_SILENCE_DB}dB"
+        )
     tmp = ""
     try:
         fd, tmp = tempfile.mkstemp(suffix=path.suffix)
         os.close(fd)
         subprocess.run(
-            ["ffmpeg", "-y", "-i", str(path), "-af", "loudnorm=I=-14:TP=-2:LRA=11",
+            ["ffmpeg", "-y", "-i", str(path), "-af", filters,
              "-ar", "44100", tmp],
             check=True, capture_output=True,
         )
@@ -121,6 +136,23 @@ async def _edge_save(text: str, voice: str, out: Path, rate: str, pitch: str) ->
     import edge_tts
 
     await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(str(out))
+
+
+def _edge_save_with_retry(text: str, voice: str, out: Path, rate: str, pitch: str) -> None:
+    """Edge TTS fails intermittently ("No audio was received"); retry before paying OpenAI."""
+    for attempt in range(1, _EDGE_ATTEMPTS + 1):
+        try:
+            asyncio.run(_edge_save(text, voice, out, rate, pitch))
+            return
+        except Exception as exc:
+            if attempt == _EDGE_ATTEMPTS:
+                raise
+            delay = _EDGE_BACKOFF_S * attempt
+            log.warning(
+                "Edge TTS attempt %d/%d failed (%s); retrying in %ds",
+                attempt, _EDGE_ATTEMPTS, exc, delay,
+            )
+            _sleep(delay)
 
 
 def _concat_mp3(parts: list[Path], out_path: Path) -> None:
@@ -147,12 +179,12 @@ def _generate_edge(text: str, out_path: Path, settings: Settings) -> None:
     if not chunks:
         raise ValueError("empty text after cleaning")
     if len(chunks) == 1:
-        asyncio.run(_edge_save(chunks[0], voice, out_path, rate, pitch))
+        _edge_save_with_retry(chunks[0], voice, out_path, rate, pitch)
         return
     parts = [out_path.with_name(f"{out_path.stem}._chunk{i}.mp3") for i in range(len(chunks))]
     try:
         for chunk, part in zip(chunks, parts):
-            asyncio.run(_edge_save(chunk, voice, part, rate, pitch))
+            _edge_save_with_retry(chunk, voice, part, rate, pitch)
         _concat_mp3(parts, out_path)
     finally:
         for part in parts:
@@ -206,21 +238,22 @@ def generate_voice(
     try:
         _generate_edge(cleaned, out_path, settings)
     except Exception as exc:
-        log.warning("Edge TTS failed (%s); falling back to OpenAI TTS", exc)
+        log.warning("Edge TTS failed after retries (%s); falling back to OpenAI TTS", exc)
         _generate_openai(cleaned, out_path, settings, ledger, run_id, "edge_tts_failed")
-    _normalize_audio(out_path)
+    _normalize_audio(out_path, settings.tts_max_pause_s)
     return out_path
+
+
+def english_voices() -> list[dict]:
+    """English Edge TTS voices sorted by locale (network call)."""
+    import edge_tts
+
+    voices = asyncio.run(edge_tts.list_voices())
+    return sorted((v for v in voices if v["Locale"].startswith("en-")),
+                  key=lambda v: v["Locale"])
 
 
 def list_edge_voices() -> None:
     """Print all English Edge TTS voices."""
-
-    async def _list() -> None:
-        import edge_tts
-
-        voices = await edge_tts.list_voices()
-        for v in sorted((v for v in voices if v["Locale"].startswith("en-")),
-                        key=lambda x: x["Locale"]):
-            print(f"  {v['ShortName']:45s}  {v['Locale']}  ({v['Gender']})")
-
-    asyncio.run(_list())
+    for v in english_voices():
+        print(f"  {v['ShortName']:45s}  {v['Locale']}  ({v['Gender']})")

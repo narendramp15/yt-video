@@ -6,11 +6,12 @@ JSON-serializable data under its own name in ``run.json``.
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from pydantic import BaseModel
 
 from yt_video import llm_tasks
-from yt_video.domain.formats import format_prompt_block, get_format, pick_format
+from yt_video.domain.formats import get_format, pick_format
 from yt_video.domain.packaging import derive_thumbnail_hook, pick_best_packaging
 from yt_video.domain.text import make_slug, strip_scene_markers
 from yt_video.domain.topics import (
@@ -24,6 +25,7 @@ from yt_video.logging import get_logger
 from yt_video.memory._io import read_json, write_json_atomic
 from yt_video.models import PackagingVariant, Review, ScoredVariant, ScriptOutput, Topic
 from yt_video.pipeline.context import RunContext
+from yt_video.pipeline.run_store import Run
 from yt_video.pipeline.runner import Stage, StageOutcome
 from yt_video.providers.llm.base import LLMError
 
@@ -45,6 +47,42 @@ class PackagingData(BaseModel):
     publish_title: str
     thumb_hook: str
     slug: str
+
+
+class TopicLockedError(RuntimeError):
+    """The run already built on its topic, so the topic can no longer change."""
+
+
+def topic_locked(run: Run) -> bool:
+    """True once a stage after ``rank_topics`` has consumed the selected topic."""
+    return run.is_done(PickFormatStage.name)
+
+
+def choose_topic(run: Run, title: str, angle: str, today: date) -> Topic:
+    """Make ``title`` the run's topic, completing discover/rank_topics if needed.
+
+    A title matching a ranked candidate keeps that candidate's angle and audience
+    unless ``angle`` is given; anything else is a custom topic.
+    """
+    if topic_locked(run):
+        raise TopicLockedError(f"run {run.id} already started producing its topic")
+    title, angle = title.strip(), angle.strip()
+    stored = run.get(RankTopicsStage.name).get("topics", [])
+    ranked = [Topic.model_validate(t) for t in stored]
+    match = next((t for t in ranked if t.title.casefold() == title.casefold()), None)
+    topic = match or Topic(title=title, angle="", audience="general", score=0.0)
+    topic = topic.model_copy(
+        update={"angle": angle or topic.angle or content_angle(topic.title, today)}
+    )
+    if not run.is_done(DiscoverStage.name):
+        run.mark_done(DiscoverStage.name, {"raw_signals": []})
+    topics = [topic, *(t for t in ranked if t is not match)]
+    run.mark_done(
+        RankTopicsStage.name,
+        {"topics": [t.model_dump() for t in topics], "selected": topic.model_dump()},
+    )
+    log.info("topic chosen by user: %r angle: %r", topic.title, topic.angle)
+    return topic
 
 
 def _niche_note(ctx: RunContext) -> str:
@@ -122,7 +160,12 @@ class PickFormatStage:
 
     def run(self, ctx: RunContext) -> StageOutcome | None:
         sel = ctx.load("rank_topics", RankData).selected
-        spec = pick_format(sel.title, angle=sel.angle, today=ctx.today)
+        chosen = ctx.settings.show_format
+        spec = (
+            pick_format(sel.title, angle=sel.angle, today=ctx.today)
+            if chosen == "auto"
+            else get_format(chosen)
+        )
         ctx.run.mark_done(
             self.name,
             {
@@ -147,7 +190,7 @@ class WriteScriptStage:
             rank.selected.title,
             rank.selected.angle,
             supporting,
-            format_prompt_block(spec),
+            spec,
             ctx.tts_memory.prompt_injection(),
             ctx.analytics.script_prompt_injection(),
             niche_note=_niche_note(ctx),

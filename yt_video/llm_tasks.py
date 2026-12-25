@@ -1,6 +1,7 @@
 """Typed LLM tasks: each renders a prompt template and calls the router."""
 from __future__ import annotations
 
+from yt_video.domain.formats import FormatSpec, format_prompt_block
 from yt_video.domain.packaging import fallback_variants
 from yt_video.logging import get_logger
 from yt_video.models import (
@@ -10,6 +11,8 @@ from yt_video.models import (
     Review,
     ScenePromptList,
     ScriptOutput,
+    StandardScript,
+    StoryScript,
     Topic,
 )
 from yt_video.prompts import render_prompt
@@ -55,28 +58,37 @@ def write_script(
     topic: str,
     angle: str,
     trend_signals: list[str],
-    format_block: str,
+    spec: FormatSpec,
     tts_note: str,
     analytics_note: str,
     niche_note: str = "",
 ) -> ScriptOutput:
+    is_story = spec.id == "story"
     trend_block = ""
-    if trend_signals:
+    if trend_signals and not is_story:
         bullets = "\n".join(f"  • {t}" for t in trend_signals[:5])
         trend_block = (
-            "\nRELATED TRENDING SIGNALS (weave 1-2 naturally where relevant):\n" + bullets + "\n"
+            "\nOTHER HEADLINES TODAY (ignore any that are not directly about the video topic):\n"
+            + bullets + "\n"
         )
     system, prompt = render_prompt(
         "write_script",
         topic=topic,
         angle_block=f"\nSUGGESTED ANGLE: {angle}\n" if angle else "",
         trend_block=trend_block,
-        format_block=f"\n{format_block}\n" if format_block else "",
+        format_block=f"\n{format_prompt_block(spec)}\n",
+        min_words=f"{spec.word_target[0]:,}",
+        max_words=f"{spec.word_target[1]:,}",
+        min_scenes=str(spec.scene_target[0]),
+        max_scenes=str(spec.scene_target[1]),
+        minutes=spec.minutes,
+        structure=spec.structure,
         niche_note=niche_note,
         analytics_note=analytics_note,
         tts_note=tts_note,
     )
-    req = LLMRequest("write_script", system, prompt, ScriptOutput, "script")
+    schema = StoryScript if is_story else StandardScript
+    req = LLMRequest("write_script", system, prompt, schema, "script")
     result = router.complete(req, stage="write_script")
     assert isinstance(result.parsed, ScriptOutput)
     return result.parsed

@@ -29,6 +29,10 @@ def _proportional_timeline(script: str, audio_duration: float) -> dict[str, floa
     if not scenes:
         return {}
 
+    # Narration spoken before the first marker belongs to the first scene.
+    hook = script.split("[SCENE:", 1)[0].strip()
+    scenes[0] = (scenes[0][0], scenes[0][1] + len(hook))
+
     total_chars = sum(n for _, n in scenes)
     timeline: dict[str, float] = {}
     current = 0.0
@@ -76,7 +80,7 @@ def _refine_with_words(
     search_from = 0
     prev_start = 0.0
 
-    for label, text in scenes:
+    for index, (label, text) in enumerate(scenes):
         if label not in refined:
             continue
 
@@ -91,16 +95,18 @@ def _refine_with_words(
         best_hits = 0
         for p in range(search_from, limit):
             window = [tok for tok, _ in tw[p:p + span]]
-            hits, wi = 0, 0
+            hits, wi, first = 0, 0, 0
             for a in anchors:
                 while wi < len(window):
                     if window[wi] == a:
+                        first = first if hits else wi
                         hits += 1
                         wi += 1
                         break
                     wi += 1
             if hits > best_hits:
-                best_hits, best_idx = hits, p
+                # The window may open a few words early: start on the first match.
+                best_hits, best_idx = hits, p + first
                 if hits == len(anchors):
                     break
 
@@ -115,7 +121,9 @@ def _refine_with_words(
             continue
 
         logger.debug(f"  {label}: refine {refined[label]:.1f}s -> {candidate:.1f}s")
-        refined[label] = candidate
+        # The first picture is on screen from the start, also when a spoken hook
+        # comes before its marker; otherwise every later picture shows early.
+        refined[label] = candidate if index else 0.0
         prev_start = candidate
         search_from = best_idx + 1
 

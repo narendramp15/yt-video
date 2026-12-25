@@ -3,7 +3,8 @@
 After every run, ``analyze_and_update`` reads the Whisper word-level transcript
 and the original script to detect two quality signals:
 
-  1. Hesitation words: words preceded by an unusually long silence gap (>= 0.35s).
+  1. Hesitation words: words preceded by an unusually long silence gap (>= 0.35s)
+     inside a phrase; a pause after punctuation is normal and does not count.
      They suggest the TTS engine stumbled (acronyms, compounds, foreign names).
      Accumulated across runs into a pronunciation corrections table.
   2. Long sentences: sentences with > 20 words, tracked as a rate metric.
@@ -24,7 +25,9 @@ from yt_video.memory._io import read_json, write_json_atomic
 
 logger = get_logger()
 
+_PAUSE_MARKS = (".", ",", "!", "?", ";", ":", "…", "-", "—", "–")
 _GAP_THRESHOLD = 0.35  # seconds: gap before a word that flags a hesitation
+_HESITATION_NOTE = "The TTS engine hesitated before these words in past runs: "
 _LONG_SENT_WORDS = 20  # words: sentences longer than this are "too long"
 
 
@@ -34,6 +37,8 @@ def _detect_hesitations(words: list[dict]) -> dict[str, int]:
     for i in range(1, len(words)):
         prev_end = words[i - 1].get("end", 0.0)
         curr_start = words[i].get("start", prev_end)
+        if str(words[i - 1].get("word", "")).rstrip("\"')”’ ").endswith(_PAUSE_MARKS):
+            continue
         gap = curr_start - prev_end
         if gap >= _GAP_THRESHOLD:
             raw = words[i].get("word", "").strip().strip(".,!?;:\"'()")
@@ -78,12 +83,12 @@ def _derive_style_notes(mem: dict) -> list[str]:
                 "Short punchy sentences outperform long complex ones for YouTube audiences."
             )
 
-    hesitations = mem.get("hesitation_words", {})
+    hesitations = mem.get("stumble_words", {})
     frequent = sorted(hesitations.items(), key=lambda x: -x[1])[:8]
     if frequent:
         word_list = ", ".join(f'"{w}"' for w, _ in frequent)
         notes.append(
-            f"The TTS engine hesitated before these words in past runs: {word_list}. "
+            f"{_HESITATION_NOTE}{word_list}. "
             "Spell them out phonetically or rephrase to avoid pronunciation stumbles."
         )
 
@@ -135,7 +140,7 @@ class TTSMemory:
             "runs": 0,
             "last_updated": "",
             "pronunciation_corrections": {},
-            "hesitation_words": {},
+            "stumble_words": {},
             "style_notes": [],
             "stats_history": [],
         }
@@ -159,10 +164,10 @@ class TTSMemory:
         new_hesitations = _detect_hesitations(words)
         total_words = sum(new_hesitations.values())
 
-        cumulative: dict[str, int] = mem.get("hesitation_words", {})
+        cumulative: dict[str, int] = mem.get("stumble_words", {})
         for word, count in new_hesitations.items():
             cumulative[word] = cumulative.get(word, 0) + count
-        mem["hesitation_words"] = cumulative
+        mem["stumble_words"] = cumulative
 
         avg_sent, long_rate = _avg_sentence_length(script)
 
@@ -202,6 +207,9 @@ class TTSMemory:
             return ""
 
         notes = mem.get("style_notes", [])
+        if "stumble_words" not in mem:
+            # Older files counted every sentence pause ("The", "And", ...) as a stumble.
+            notes = [n for n in notes if not n.startswith(_HESITATION_NOTE)]
         corrects = mem.get("pronunciation_corrections", {})
         runs = mem["runs"]
 

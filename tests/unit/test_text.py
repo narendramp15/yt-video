@@ -43,3 +43,9 @@ def test_inline_marker_still_parsed_by_scene_alignment():
     script = "[SCENE:s1] Hello there\n[SCENE:s2] Bye"
     assert scene_labels(script) == ["s1", "s2"]
     assert scene_texts(script) == {"s1": "Hello there", "s2": "Bye"}
+
+
+def test_strip_scene_markers_keeps_quotes_around_separate_speech():
+    line = '"We did," he says. "We are coming from there."'
+    assert strip_scene_markers(line) == line
+    assert strip_scene_markers('"A fully wrapped line."') == "A fully wrapped line."

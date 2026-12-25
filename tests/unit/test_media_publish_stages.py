@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from tests.unit.test_text_stages import _make_env, _responses, _run_all
+from yt_video.domain.text import strip_scene_markers
 from yt_video.media.clip import ClipVerifier
 from yt_video.media.images import generate_scene_images as real_scene_images
 from yt_video.memory._io import read_json, write_json_atomic
@@ -167,6 +168,25 @@ def test_media_stages_produce_named_artifacts(ctx_after_text, calls, monkeypatch
     assert list(calls.shorts[0]["scene_images"]) == list(imgs["scene_images"])[:6]
     assert calls.video[0]["settings"] is ctx.settings
     assert ctx.run.is_done("learn_tts") and ctx.run.get("learn_tts") == {}
+
+
+def test_captions_use_script_spelling_and_intro_card_hides_the_brief(
+    ctx_after_text, calls, monkeypatch
+):
+    ctx = ctx_after_text
+    script = ctx.run.get("write_script")
+    spoken = "one more form to fill at home"
+    data = {**script, "long_script": script["long_script"].replace("word " * 7, spoken + " ", 1)}
+    ctx.run.mark_done("write_script", data)
+    narration = strip_scene_markers(data["long_script"]).split()
+    heard = [{"word": "phone" if w == "form" else w, "start": i * 1.0, "end": i + 0.5}
+             for i, w in enumerate(narration)]
+    monkeypatch.setattr(media, "transcribe_words", lambda *a, **k: heard)
+    assert Pipeline([cls() for cls in ALL_STAGES[:-1]]).run(ctx) == "done"
+    saved = json.loads(Path(ctx.run.get("transcribe")["transcript_path"]).read_text("utf-8"))
+    assert "form" in [w["word"] for w in saved]
+    assert "phone" not in [w["word"] for w in saved]
+    assert calls.video[0]["angle"] == ""
 
 
 def test_shorts_disabled_skips_shorts(ctx_after_text, calls):

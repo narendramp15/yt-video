@@ -106,6 +106,21 @@ class Run:
     def get(self, stage: str) -> dict[str, Any]:
         return self._state["stages"].get(stage, {}).get("data", {})
 
+    @property
+    def timings(self) -> dict[str, dict[str, str]]:
+        """``{stage: {"started_at", "finished_at"}}`` of each stage's latest attempt."""
+        return self._state.get("timings", {})
+
+    def mark_started(self, stage: str, now: datetime | None = None) -> None:
+        started = (now or datetime.now()).isoformat(timespec="seconds")
+        self._state.setdefault("timings", {})[stage] = {"started_at": started}
+        self._save()
+
+    def mark_finished(self, stage: str, now: datetime | None = None) -> None:
+        finished = (now or datetime.now()).isoformat(timespec="seconds")
+        self._state.setdefault("timings", {}).setdefault(stage, {})["finished_at"] = finished
+        self._save()
+
     def path(self, name: str) -> Path:
         return self.dir / name
 
