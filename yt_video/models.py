@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import copy
 import re
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
@@ -23,6 +23,8 @@ SCENE_MARKER_RE = re.compile(r"\[SCENE:[^\]]+\]")
 # reject output that is genuinely broken.
 LONG_WORDS = (1000, 2200)
 SCENE_MARKERS = (20, 40)
+STORY_WORDS = (500, 1100)    # target 600-900
+STORY_MARKERS = (10, 26)     # target 14-20
 SHORTS_WORDS = (90, 220)
 SEO_TITLE_MAX = 100          # YouTube's hard title limit
 SEO_DESC_LEN = (250, 700)
@@ -53,6 +55,11 @@ class ScenePrompt(BaseModel):
 
 
 class ScriptOutput(BaseModel):
+    """A stored script of any format. New ones are validated by a subclass below."""
+
+    long_words: ClassVar[tuple[int, int]] = (STORY_WORDS[0], LONG_WORDS[1])
+    scene_markers: ClassVar[tuple[int, int]] = (STORY_MARKERS[0], SCENE_MARKERS[1])
+
     long_script: str
     shorts_script: str
     seo_title: str
@@ -69,11 +76,11 @@ class ScriptOutput(BaseModel):
     @classmethod
     def _check_long_script(cls, v: str) -> str:
         words = _word_count(v)
-        lo, hi = LONG_WORDS
+        lo, hi = cls.long_words
         if not lo <= words <= hi:
             raise ValueError(f"long_script must have {lo}-{hi} words (got {words})")
         markers = len(SCENE_MARKER_RE.findall(v))
-        lo, hi = SCENE_MARKERS
+        lo, hi = cls.scene_markers
         if not lo <= markers <= hi:
             raise ValueError(f"long_script must have {lo}-{hi} [SCENE:] markers (got {markers})")
         return v
@@ -109,6 +116,16 @@ class ScriptOutput(BaseModel):
         if not lo <= len(v) <= hi:
             raise ValueError(f"seo_tags must contain {lo}-{hi} tags (got {len(v)})")
         return v[:SEO_TAG_COUNT]
+
+
+class StandardScript(ScriptOutput):
+    long_words: ClassVar[tuple[int, int]] = LONG_WORDS
+    scene_markers: ClassVar[tuple[int, int]] = SCENE_MARKERS
+
+
+class StoryScript(ScriptOutput):
+    long_words: ClassVar[tuple[int, int]] = STORY_WORDS
+    scene_markers: ClassVar[tuple[int, int]] = STORY_MARKERS
 
 
 class PackagingVariant(BaseModel):

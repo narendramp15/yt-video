@@ -77,6 +77,34 @@ def test_tts_memory_loads_v1_shaped_file(tmp_path):
     assert "Keep it short." in mem.prompt_injection()
 
 
+def test_tts_memory_ignores_normal_pauses_after_punctuation(tmp_path):
+    words = [
+        {"word": "window.", "start": 0.0, "end": 0.5},
+        {"word": "The", "start": 1.2, "end": 1.3},
+        {"word": "Guwahati", "start": 2.0, "end": 2.6},
+    ]
+    transcript = tmp_path / "t.json"
+    transcript.write_text(json.dumps(words), encoding="utf-8")
+    mem = TTSMemory(tmp_path / "tts.json")
+    mem.analyze_and_update(transcript, "He saw a window. The Guwahati train left.")
+    note = mem.prompt_injection()
+    assert '"Guwahati"' in note
+    assert '"The"' not in note
+
+
+def test_tts_memory_drops_old_note_built_from_normal_pauses(tmp_path):
+    path = tmp_path / "tts.json"
+    path.write_text(json.dumps({
+        "runs": 8, "pronunciation_corrections": {}, "hesitation_words": {"The": 22},
+        "style_notes": ['The TTS engine hesitated before these words in past runs: "The".',
+                        "Keep it short."],
+        "stats_history": [],
+    }), encoding="utf-8")
+    note = TTSMemory(path).prompt_injection()
+    assert "hesitated" not in note
+    assert "Keep it short." in note
+
+
 def test_analytics_record_and_recent_ids(tmp_path):
     am_ = AnalyticsMemory(tmp_path / "m.json", tmp_path / "log.json", None)
     am_.record_video("a", "topic a", "angle", "Title A", "public")
@@ -265,3 +293,21 @@ def test_write_failure_removes_tmp(tmp_path):
     with pytest.raises(TypeError):
         write_json_atomic(path, {"bad": object()})
     assert list(tmp_path.iterdir()) == []
+
+
+def test_write_json_atomic_retries_when_a_reader_holds_the_file(tmp_path, monkeypatch):
+    """On Windows os.replace fails while another process (the UI) has the target open."""
+    from yt_video.memory import _io
+
+    real, calls = _io.os.replace, []
+
+    def flaky(src, dst):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(_io.os, "replace", flaky)
+    monkeypatch.setattr(_io, "_sleep", lambda s: None)
+    _io.write_json_atomic(tmp_path / "x.json", {"a": 1})
+    assert _io.read_json(tmp_path / "x.json") == {"a": 1} and len(calls) == 3

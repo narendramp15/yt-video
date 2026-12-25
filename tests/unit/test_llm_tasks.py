@@ -7,7 +7,8 @@ import pytest
 
 from tests.unit.test_models import make_script
 from yt_video import llm_tasks
-from yt_video.models import ScriptOutput
+from yt_video.domain.formats import get_format, list_formats
+from yt_video.models import ScriptOutput, StandardScript, StoryScript
 from yt_video.prompts import render_prompt
 from yt_video.providers.llm.base import LLMError, ProviderError
 from yt_video.providers.llm.fake import FakeLLM
@@ -30,14 +31,39 @@ def test_write_script_passes_notes_and_tier() -> None:
     router, fake = _router({"write_script": make_script()})
     out = llm_tasks.write_script(
         router, "Topic A", "Daily Trending", ["sig1", "sig2"],
-        "FORMAT-X", "TTS-NOTE-X", "ANALYTICS-X",
+        get_format("numbers"), "TTS-NOTE-X", "ANALYTICS-X",
     )
     assert isinstance(out, ScriptOutput)
     req = fake.requests[0]
     assert req.tier == "script"
-    assert req.schema is ScriptOutput
-    for needle in ("TTS-NOTE-X", "FORMAT-X", "ANALYTICS-X", "Topic A", "sig1", "Daily Trending"):
+    assert req.schema is StandardScript
+    for needle in ("TTS-NOTE-X", "The Number That Matters", "ANALYTICS-X", "Topic A", "sig1", "Daily Trending"):
         assert needle in req.prompt
+
+
+@pytest.mark.parametrize("spec", list_formats(), ids=lambda s: s.id)
+def test_every_style_is_told_to_stay_on_topic(spec) -> None:
+    story = spec.id == "story"
+    size = dict(words=750, scenes=16) if story else {}
+    router, fake = _router({"write_script": make_script(**size)})
+    llm_tasks.write_script(router, "Topic A", "", ["sig1"], spec, "", "")
+    prompt = fake.requests[0].prompt
+    assert "STAY ON TOPIC" in prompt
+    assert "weave" not in prompt
+    assert story or "ignore any that are not directly about the video topic" in prompt
+
+
+def test_write_script_story_is_short_and_ignores_trends() -> None:
+    router, fake = _router({"write_script": make_script(words=750, scenes=16)})
+    llm_tasks.write_script(
+        router, "Everyone has a story", "train", ["sig1"], get_format("story"), "", "",
+    )
+    req = fake.requests[0]
+    assert req.schema is StoryScript
+    assert "600 to 900 words" in req.prompt
+    assert "counter-argument" in req.prompt
+    for unwanted in ("sig1", "1,200", "5 content chapters", "8 to 12 minutes"):
+        assert unwanted not in req.prompt
 
 
 def test_rank_topics_returns_list_and_empty() -> None:
@@ -62,7 +88,9 @@ def test_rank_topics_requests_v1_pool_size() -> None:
 
 def test_write_script_injects_niche_note() -> None:
     router, fake = _router({"write_script": make_script()})
-    llm_tasks.write_script(router, "T", "", [], "", "", "", niche_note="NICHE-LOCK-X")
+    llm_tasks.write_script(
+        router, "T", "", [], get_format("numbers"), "", "", niche_note="NICHE-LOCK-X"
+    )
     assert "NICHE-LOCK-X" in fake.requests[0].prompt
 
 

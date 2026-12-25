@@ -46,7 +46,7 @@ def strip_scene_markers(script: str) -> str:
         # Speaker labels: 'Narrator:', 'Host:', 'Speaker:'
         cleaned = re.sub(r"^(?:Narrator|Host|Speaker|Voice|VO)\s*:\s*", "", stripped, flags=re.IGNORECASE)
         # Surrounding quotes that sometimes wrap the spoken line
-        cleaned = re.sub(r'^"(.*)"$', r"\1", cleaned).strip()
+        cleaned = re.sub(r'^"([^"]*)"$', r"\1", cleaned).strip()
         if cleaned:
             lines.append(cleaned)
     return "\n".join(lines).strip()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from yt_video.logging import get_logger
@@ -16,6 +18,46 @@ def _srt_timestamp(seconds: float) -> str:
     mins, rem = divmod(rem, 60_000)
     secs, ms = divmod(rem, 1000)
     return f"{hours:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+_MIN_SCRIPT_MATCH = 0.6  # below this the audio is not a reading of the script
+
+
+def _norm(token: str) -> str:
+    return re.sub(r"[^\w]|_", "", token.lower())
+
+
+def use_script_words(words: list[dict], narration: str) -> list[dict]:
+    """Keep the transcript's timing but the script's words, so misheard words never show.
+
+    Returns ``words`` unchanged when the audio does not match ``narration``.
+    """
+    tokens = narration.split()
+    if not words or not tokens:
+        return words
+    matcher = SequenceMatcher(
+        None, [_norm(str(w["word"])) for w in words], [_norm(t) for t in tokens], autojunk=False
+    )
+    if matcher.ratio() < _MIN_SCRIPT_MATCH:
+        logger.warning("Transcript does not match the script; captions use the transcript")
+        return words
+    out: list[dict] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            out.extend({**w, "word": t} for w, t in zip(words[i1:i2], tokens[j1:j2]))
+            continue
+        # Different words here: share the time they cover evenly among the script's.
+        if i2 > i1:
+            start, end = float(words[i1]["start"]), float(words[i2 - 1]["end"])
+        else:
+            start = float(words[i1 - 1]["end"]) if i1 else 0.0
+            end = float(words[i1]["start"]) if i1 < len(words) else start
+        step = max(end - start, 0.0) / max(j2 - j1, 1)
+        out.extend(
+            {"word": t, "start": round(start + k * step, 3), "end": round(start + (k + 1) * step, 3)}
+            for k, t in enumerate(tokens[j1:j2])
+        )
+    return out
 
 
 def group_caption_cues(

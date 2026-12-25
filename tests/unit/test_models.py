@@ -13,6 +13,8 @@ from yt_video.models import (
     ScenePromptList,
     ScriptOutput,
     ScoredVariant,
+    StandardScript,
+    StoryScript,
     llm_schema,
 )
 
@@ -54,7 +56,7 @@ def make_script(
 
 
 def test_valid_script_passes() -> None:
-    ScriptOutput.model_validate(make_script())
+    StandardScript.model_validate(make_script())
 
 
 @pytest.mark.parametrize(
@@ -75,7 +77,7 @@ def test_valid_script_passes() -> None:
 )
 def test_quality_bars_reject(kw: dict) -> None:
     with pytest.raises(ValidationError):
-        ScriptOutput.model_validate(make_script(**kw))
+        StandardScript.model_validate(make_script(**kw))
 
 
 @pytest.mark.parametrize(
@@ -85,7 +87,7 @@ def test_quality_bars_reject(kw: dict) -> None:
      dict(desc="d" * 250), dict(desc="d" * 700), dict(tags=8), dict(tags=15)],
 )
 def test_quality_bar_boundaries_accepted(kw: dict) -> None:
-    ScriptOutput.model_validate(make_script(**kw))
+    StandardScript.model_validate(make_script(**kw))
 
 
 @pytest.mark.parametrize(
@@ -96,7 +98,22 @@ def test_quality_bar_boundaries_accepted(kw: dict) -> None:
     [dict(words=1080), dict(words=1191, shorts=183, desc="d" * 342)],
 )
 def test_near_misses_of_prompt_targets_are_accepted(kw: dict) -> None:
-    ScriptOutput.model_validate(make_script(**kw))
+    StandardScript.model_validate(make_script(**kw))
+
+
+def test_story_scripts_are_shorter_and_reload_as_script_output() -> None:
+    data = make_script(words=750, scenes=16)
+    stored = StoryScript.model_validate(data).model_dump()
+    assert ScriptOutput.model_validate(stored).long_script == data["long_script"]
+    with pytest.raises(ValidationError):
+        StandardScript.model_validate(data)
+
+
+@pytest.mark.parametrize("kw", [dict(words=499, scenes=16), dict(words=1101, scenes=16),
+                                dict(words=750, scenes=9), dict(words=750, scenes=27)])
+def test_story_bounds_reject_padding(kw: dict) -> None:
+    with pytest.raises(ValidationError):
+        StoryScript.model_validate(make_script(**kw))
 
 
 def test_extra_tags_are_trimmed_to_ten() -> None:
@@ -108,9 +125,9 @@ def test_scene_marker_words_not_counted() -> None:
     # 1000 real words + 30 markers: counting markers would give 1030 (still
     # valid), so check the lower edge: 999 words + 30 markers must fail
     # even though raw token count is 1029.
-    ScriptOutput.model_validate(make_script(words=1000, scenes=30))
+    StandardScript.model_validate(make_script(words=1000, scenes=30))
     with pytest.raises(ValidationError):
-        ScriptOutput.model_validate(make_script(words=999, scenes=30))
+        StandardScript.model_validate(make_script(words=999, scenes=30))
 
 
 def test_scene_prompt_map() -> None:

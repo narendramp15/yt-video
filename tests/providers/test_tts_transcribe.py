@@ -1,6 +1,8 @@
+import shutil
 import subprocess
 import sys
 
+from yt_video.providers import tts
 from yt_video.providers.tts import apply_corrections
 
 
@@ -52,7 +54,7 @@ def test_tts_fallback_records_ledger(tmp_path, monkeypatch):
 
     speech = types.SimpleNamespace(create=lambda **kw: types.SimpleNamespace(content=b"abc"))
     monkeypatch.setattr(tts, "_generate_edge", boom)
-    monkeypatch.setattr(tts, "_normalize_audio", lambda p: None)
+    monkeypatch.setattr(tts, "_normalize_audio", lambda p, max_pause_s=0: None)
     _fake_openai(monkeypatch, speech=speech)
     ledger = CostLedger(tmp_path / "c.db")
     out = tts.generate_voice("Hello world.", tmp_path / "a" / "v.mp3", Settings(), {}, ledger, "r1")
@@ -121,7 +123,7 @@ def _flaky_edge(monkeypatch, failures):
 
     monkeypatch.setattr(tts, "_edge_save", fake_save)
     monkeypatch.setattr(tts, "_sleep", sleeps.append, raising=False)
-    monkeypatch.setattr(tts, "_normalize_audio", lambda p: None)
+    monkeypatch.setattr(tts, "_normalize_audio", lambda p, max_pause_s=0: None)
     return texts, sleeps
 
 
@@ -163,3 +165,22 @@ def test_edge_tts_retries_only_the_failed_chunk(tmp_path, monkeypatch):
     out = tts.generate_voice("First one. Second one.", tmp_path / "v.mp3", Settings(_env_file=None), {})
     assert out.read_bytes() == b"<First one.><Second one.>"
     assert texts == ["First one.", "First one.", "Second one."]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("max_pause, expected", [(0.35, 2.35), (0.0, 4.0)])
+def test_long_pauses_are_shortened(tmp_path, max_pause, expected):
+    """1 s tone, 2 s silence, 1 s tone."""
+    path = tmp_path / "v.mp3"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=1",
+         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2",
+         "-filter_complex", "[0]asplit[a][b];[a][1][b]concat=n=3:v=0:a=1", str(path)],
+        check=True,
+    )
+    tts._normalize_audio(path, max_pause)
+    seconds = float(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout)
+    assert seconds == pytest.approx(expected, abs=0.15)

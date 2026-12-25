@@ -341,3 +341,75 @@ def test_router_is_closed_after_run(monkeypatch):
     monkeypatch.setattr(Pipeline, "run", lambda self, ctx: "done")
     assert main([]) == 0
     assert closed == [1]
+
+
+# --- topic selection (--topics-only / --topic / --angle) ----------------------
+
+RANKED = {
+    "topics": [
+        {"title": "Top pick", "angle": "a1", "audience": "x", "score": 9.0},
+        {"title": "Second", "angle": "a2", "audience": "y", "score": 7.0},
+    ],
+    "selected": {"title": "Top pick", "angle": "a1", "audience": "x", "score": 9.0},
+}
+
+
+@pytest.fixture
+def ranked_run(store):
+    run = store.create(datetime(2026, 1, 1, 10, 0, 0))
+    run.mark_done("discover", {"raw_signals": ["Top pick", "Second", "Headline"]})
+    run.mark_done("rank_topics", RANKED)
+    return run
+
+
+def _state(run) -> dict:
+    return json.loads(run.path("run.json").read_text(encoding="utf-8"))
+
+
+def test_topics_only_stops_after_ranking(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(Pipeline, "run",
+                        lambda self, ctx, stop_after=None: seen.append(stop_after) or "stopped")
+    assert main(["--topics-only"]) == 0
+    assert seen == ["rank_topics"]
+
+
+def test_topic_selects_ranked_candidate(ranked_run, monkeypatch):
+    monkeypatch.setattr(Pipeline, "run", lambda self, ctx: "done")
+    assert main(["--topic", "second"]) == 0
+    data = _state(ranked_run)["stages"]["rank_topics"]["data"]
+    assert data["selected"]["title"] == "Second" and data["selected"]["angle"] == "a2"
+    assert [t["title"] for t in data["topics"]] == ["Second", "Top pick"]
+
+
+def test_custom_topic_on_fresh_run_skips_discovery(store, monkeypatch):
+    monkeypatch.setattr(Pipeline, "run", lambda self, ctx: "done")
+    assert main(["--topic", "My own idea", "--angle", "Explainer"]) == 0
+    state = json.loads(next(store.runs_dir.glob("*/run.json")).read_text(encoding="utf-8"))
+    assert state["stages"]["discover"] == {"done": True, "data": {"raw_signals": []}}
+    selected = state["stages"]["rank_topics"]["data"]["selected"]
+    assert (selected["title"], selected["angle"]) == ("My own idea", "Explainer")
+
+
+def test_topic_refused_once_run_has_moved_on(ranked_run, monkeypatch, capsys):
+    ranked_run.mark_done("pick_format", {"format_id": "numbers"})
+    monkeypatch.setattr(Pipeline, "run", lambda self, ctx: pytest.fail("must not run"))
+    assert main(["--topic", "Second"]) == 2
+    assert "--new" in capsys.readouterr().out
+    assert _state(ranked_run)["stages"]["rank_topics"]["data"] == RANKED
+
+
+def test_topic_with_new_starts_fresh_run(ranked_run, monkeypatch):
+    ranked_run.mark_done("pick_format", {"format_id": "numbers"})
+    seen = []
+    monkeypatch.setattr(Pipeline, "run", lambda self, ctx: seen.append(ctx.run) or "done")
+    assert main(["--new", "--topic", "Fresh"]) == 0
+    assert seen[0].id != ranked_run.id
+    assert seen[0].get("rank_topics")["selected"]["title"] == "Fresh"
+
+
+@pytest.mark.parametrize("argv", [
+    ["--topic", "  "], ["--angle", "x"], ["--topic", "x", "--topics-only"],
+])
+def test_invalid_topic_flags_exit_2(argv):
+    assert main(argv) == 2

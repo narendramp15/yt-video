@@ -10,6 +10,23 @@ from yt_video.logging import get_logger
 
 logger = get_logger(__name__)
 
+_CHAPTERS = (
+    "Cold open (2–4 spoken lines, under [SCENE:intro]) → 5 content chapters, "
+    "EACH broken into 4–6 [SCENE:sN] beats → soft CTA under [SCENE:outro]."
+)
+_STORY = (
+    "Cold open on a moment from the story (under [SCENE:intro]) → the story told start to "
+    "finish in scenes → a short lesson and soft CTA under [SCENE:outro].\n"
+    "- STAY IN THE STORY. Every line must move it forward or let the listener see, hear or "
+    "feel the moment. This overrides the advice on asides and rhetorical questions.\n"
+    "- Do NOT add studies, experts, statistics, counter-arguments, social-media commentary, "
+    "general advice, or remarks about the story itself (\"you've probably seen this\").\n"
+    "- Keep the surprise for the last third. After it, at most 60 words of reflection.\n"
+    "- Use only the characters the story needs, and keep quoted dialogue short.\n"
+    "- Build longer flowing sentences between the short ones; avoid strings of fragments.\n"
+    "- If it is about real, named people, use known facts only and invent no dialogue."
+)
+
 
 @dataclass(frozen=True)
 class FormatSpec:
@@ -18,6 +35,10 @@ class FormatSpec:
     playlist_title: str
     beat_sheet: str
     title_hint: str
+    word_target: tuple[int, int] = (1200, 1900)
+    scene_target: tuple[int, int] = (24, 36)
+    minutes: str = "8 to 12"
+    structure: str = _CHAPTERS
 
 
 _FORMATS: dict[str, FormatSpec] = {
@@ -86,6 +107,23 @@ _FORMATS: dict[str, FormatSpec] = {
             "5) Close with a sharp opinion + question for comments."
         ),
     ),
+    "story": FormatSpec(
+        id="story",
+        name="Story Time",
+        playlist_title="Story Time",
+        title_hint="Tease the moment, never the twist",
+        word_target=(600, 900),
+        scene_target=(14, 20),
+        minutes="4 to 6",
+        structure=_STORY,
+        beat_sheet=(
+            "1) Open inside a vivid moment that raises a question.\n"
+            "2) Set the place and the few people who matter.\n"
+            "3) Build tension through what they do, say and misread.\n"
+            "4) Reveal the truth late, plainly, and let it land.\n"
+            "5) One simple lesson + soft question for comments."
+        ),
+    ),
 }
 
 
@@ -106,13 +144,18 @@ def pick_format(
     weekday = (today or datetime.date.today()).weekday()
 
     hay = f"{topic} {angle}".lower()
-    if weekday == 4 or "week" in hay or "this week" in hay:
+    about_people = any(
+        k in hay for k in ("comeback", "return", "career", "player", "celebrity")
+    )
+    if not about_people and re.search(r"\b(story|stories|parables?|fables?|folk ?tales?)\b", hay):
+        chosen = _FORMATS["story"]
+    elif weekday == 4 or "week" in hay or "this week" in hay:
         chosen = _FORMATS["what_changed"]
     elif re.search(r"\d", topic or ""):
         chosen = _FORMATS["numbers"]
     elif any(k in hay for k in ("explain", "how to", "howto", "what is", "guide", "meaning")):
         chosen = _FORMATS["one_thing"]
-    elif any(k in hay for k in ("comeback", "return", "career", "player", "celebrity", "story")):
+    elif about_people:
         chosen = _FORMATS["comeback"]
     else:
         chosen = _FORMATS["trend_vs_reality"]

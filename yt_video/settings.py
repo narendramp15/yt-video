@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -11,6 +11,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 
 CommaList = Annotated[list[str], NoDecode]
+# "auto" or a format id from domain/formats.py
+ShowFormat = Literal[
+    "auto", "trend_vs_reality", "what_changed", "one_thing", "numbers", "comeback", "story"
+]
 
 
 def _split_csv(value: Any) -> Any:
@@ -32,6 +36,7 @@ class Settings(BaseSettings):
     default_category: str = "22"
 
     # Video packaging / retention craft
+    show_format: ShowFormat = "auto"
     chapter_cards_enabled: bool = False
     intro_card_enabled: bool = False
     lower_thirds_enabled: bool = False
@@ -63,6 +68,7 @@ class Settings(BaseSettings):
     edge_tts_voice: str = "en-IN-NeerjaNeural"
     edge_tts_rate: str = "-8%"
     edge_tts_pitch: str = "+1Hz"
+    tts_max_pause_s: float = 0.35  # longest silence kept in the voiceover; 0 keeps all
 
     # Images
     image_providers: CommaList = ["pollinations", "cloudflare", "placeholder"]
@@ -82,6 +88,7 @@ class Settings(BaseSettings):
     background_music_enabled: bool = True
     background_music_track: Path | None = None
     background_music_dir: Path = PROJECT_ROOT / "assets" / "music"
+    background_music_gap_db: float = 15  # dB below the voice in the gaps; lower still under speech
 
     # X / Twitter trends + posting
     twitter_bearer_token: str | None = None

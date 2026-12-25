@@ -59,6 +59,12 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Discard the unfinished run and start a fresh one")
     p.add_argument("--new", action="store_true",
                    help="Abandon the unfinished run (kept on disk) and start a fresh one")
+    p.add_argument("--topics-only", action="store_true",
+                   help="Find and rank topics, then stop so one can be chosen with --topic")
+    p.add_argument("--topic", default=None, metavar="TITLE",
+                   help="Use this topic: a ranked candidate's title, or any topic of your own")
+    p.add_argument("--angle", default=None, metavar="TEXT",
+                   help="Angle for --topic (default: the candidate's own angle)")
     p.add_argument("--list-voices", action="store_true",
                    help="Print all available Microsoft Edge TTS voices and exit")
     p.add_argument("--fetch-analytics", action="store_true",
@@ -233,7 +239,14 @@ def _pipeline_run(settings: Settings, args: argparse.Namespace) -> int:
     run, code = _find_unfinished(store, restart=args.restart)
     if code is not None:
         return code
+    from yt_video.pipeline.stages.text import RankTopicsStage, choose_topic, topic_locked
+
     now = datetime.now()
+    replacing = args.restart or args.new
+    if args.topic is not None and run is not None and not replacing and topic_locked(run):
+        print(f"Run {run.id} is already past topic selection. Resume it without --topic, "
+              "or add --new to start a fresh run with this topic.")
+        return EXIT_USAGE
     if run is not None and args.restart:
         video_id = (run.get("publish") or {}).get("video_id")
         if video_id:
@@ -259,6 +272,8 @@ def _pipeline_run(settings: Settings, args: argparse.Namespace) -> int:
     outcome = None
     try:
         handler = add_run_file_handler(run.path("pipeline.log"))
+        if args.topic is not None:
+            choose_topic(run, args.topic, args.angle or "", now.date())
         from yt_video.pipeline.stages.publish import ALL_STAGES
         from yt_video.providers.image.chain import build_image_chain
         from yt_video.providers.llm.router import build_router
@@ -281,7 +296,11 @@ def _pipeline_run(settings: Settings, args: argparse.Namespace) -> int:
             no_upload=args.no_upload,
             today=now.date(),
         )
-        outcome = Pipeline([stage() for stage in ALL_STAGES]).run(ctx)
+        pipeline = Pipeline([stage() for stage in ALL_STAGES])
+        if args.topics_only:
+            outcome = pipeline.run(ctx, stop_after=RankTopicsStage.name)
+        else:
+            outcome = pipeline.run(ctx)
     except Exception:  # noqa: BLE001
         log.exception("pipeline failed in run %s (re-run to resume)", run.id)
         failed = True
@@ -296,7 +315,16 @@ def _pipeline_run(settings: Settings, args: argparse.Namespace) -> int:
     if outcome == "awaiting_approval":
         print(AWAITING_TEXT)
         return EXIT_AWAITING
+    if outcome == "stopped":
+        _print_topics(run)
     return EXIT_OK
+
+
+def _print_topics(run: Run) -> None:
+    print("\nRanked topics:")
+    for t in run.get("rank_topics").get("topics", []):
+        print(f"  {t.get('score')}  {t.get('title')}  ({t.get('angle')})")
+    print('Choose one: uv run python main.py --topic "TITLE"  (or no flag for the first)')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -313,6 +341,16 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
     if args.variant is not None and not args.approve_packaging:
         print("--variant requires --approve-packaging")
+        return EXIT_USAGE
+
+    if args.topic is not None and not args.topic.strip():
+        print("--topic must not be empty")
+        return EXIT_USAGE
+    if args.angle is not None and args.topic is None:
+        print("--angle requires --topic")
+        return EXIT_USAGE
+    if args.topic is not None and args.topics_only:
+        print("--topic and --topics-only are mutually exclusive")
         return EXIT_USAGE
 
     if args.list_voices:

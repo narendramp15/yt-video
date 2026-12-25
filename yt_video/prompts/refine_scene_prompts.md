@@ -10,7 +10,9 @@ $scenes_text
 RULES per prompt:
 - Lead with a concrete subject (a person, object, place, or action).
 - Use vivid concrete nouns. No abstractions like "insight", "trend", "emotion".
-- Maximum 25 words.
+- Maximum 35 words.
+- Keep recurring people recognisable: repeat their age, nationality and clothing in every scene
+  they appear in, and keep the place and country. At most two clearly visible people.
 - End with 2-3 photo-real style keywords (e.g. "documentary photo, natural light, shallow depth of field").
 - Prefer real photography cues. Avoid neon glow, dark gradients, plastic CGI, or "AI art" looks.
 - Never include text, captions, watermarks, or UI elements.

@@ -205,6 +205,12 @@ def test_pick_format_receives_ctx_today(env, monkeypatch):
     assert seen["today"] == TODAY
 
 
+def test_chosen_video_style_overrides_the_automatic_pick(env):
+    env.ctx.settings.show_format = "one_thing"
+    _run_all(env.ctx)
+    assert env.ctx.run.get("pick_format")["format_id"] == "one_thing"
+
+
 def test_review_appends_ndjson_log_without_overwriting(env):
     log_path = env.ctx.settings.state_dir / "review_log.json"
     log_path.parent.mkdir(parents=True, exist_ok=True)

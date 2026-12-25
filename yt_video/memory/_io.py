@@ -6,12 +6,17 @@ import datetime
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
 from yt_video.logging import get_logger
 
 logger = get_logger()
+
+_REPLACE_ATTEMPTS = 10
+_REPLACE_DELAY_S = 0.05
+_sleep = time.sleep
 
 
 def read_json(path: Path, expect: type = dict) -> Any | None:
@@ -51,6 +56,18 @@ def _quarantine(path: Path, reason: str) -> None:
     logger.warning(f"memory: {path} is {reason}; copied to {backup}, starting from defaults")
 
 
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    """os.replace, retried: Windows refuses while a reader (e.g. the UI) has ``dst`` open."""
+    for attempt in range(1, _REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS:
+                raise
+            _sleep(_REPLACE_DELAY_S)
+
+
 def write_json_atomic(path: Path, data: Any, ensure_ascii: bool = True) -> None:
     """Write UTF-8 JSON to ``<path>.tmp`` then os.replace; creates the parent dir."""
     path = Path(path)
@@ -59,6 +76,6 @@ def write_json_atomic(path: Path, data: Any, ensure_ascii: bool = True) -> None:
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=ensure_ascii)
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

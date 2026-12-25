@@ -12,13 +12,13 @@ $analytics_note$tts_note
 Return only JSON matching the provided schema.
 
 QUALITY BARS (the output is rejected if any is missed):
-- long_script: 1,200 to 1,900 words, with 24 to 36 [SCENE:label] markers inside the string, each on its own line.
+- long_script: $min_words to $max_words words, with $min_scenes to $max_scenes [SCENE:label] markers inside the string, each on its own line.
 - shorts_script: 110 to 180 words.
 - seo_title: at most 70 characters.
 - seo_description: 400 to 480 characters.
 - seo_tags: exactly 10 tags.
 
-long_script is the full narration script — 8 to 12 minutes when read aloud.
+long_script is the full narration script — $minutes minutes when read aloud.
 CRITICAL RULES for long_script:
 - Write ONLY the spoken words the narrator will say. Pure narration, nothing else.
 - NO stage directions, NO parenthetical cues, NO action lines, NO scene descriptions.
@@ -28,8 +28,16 @@ CRITICAL RULES for long_script:
   visual subject changes (a new topic, example, place, person, number, or event).
 - Use labels in this exact scheme: [SCENE:intro], then [SCENE:s1], [SCENE:s2],
   [SCENE:s3] ... numbered sequentially with no gaps, then [SCENE:outro] last.
-- Produce 24 to 36 scene markers in total. A long stretch with no marker is wrong.
+- long_script STARTS with [SCENE:intro]; no words come before it.
+- Produce $min_scenes to $max_scenes scene markers in total. A long stretch with no marker is wrong.
 - Each [SCENE:label] tag MUST be on its own line, alone, exactly as shown.
+
+STAY ON TOPIC:
+- Every scene must be about the video topic itself. If a scene could be cut without the viewer
+  missing part of the topic, leave it out.
+- Do not pad to reach the word count: go deeper into the topic (what happened, how, who, what it
+  felt like, what comes next) instead of adding side subjects or general life advice.
+- Say each point once.
 
 SOUND HUMAN (not AI):
 - Open with a cold open — one concrete moment, number, or surprising detail.
@@ -46,8 +54,7 @@ SOUND HUMAN (not AI):
 - Prefer specific names, places, numbers, and dates over vague claims.
 - End with a soft CTA that feels like a real person asking a question,
   not a template subscribe pitch.
-- Structure: Cold open (2–4 spoken lines) → [SCENE:intro] → 5 content chapters,
-  EACH broken into 4–6 [SCENE:sN] beats → soft CTA → [SCENE:outro].
+- Structure: $structure
 - Do NOT use any markdown formatting or headers.
 
 shorts_script is a punchy 50–60 second version — spoken words only, same human-voice rules as above.
@@ -59,13 +66,16 @@ seo_tags: mix broad + specific, no hashtags.
 scene_prompts: one entry per scene marker used in long_script, each with a label and a prompt (the visual brief).
 CRITICAL RULES for scene_prompts:
 - Include EVERY scene label used in long_script, including intro and outro.
-  There will be 24-36 labels — produce one entry for every single one, no gaps.
+  There will be $min_scenes-$max_scenes labels — produce one entry for every single one, no gaps.
 - Each entry's label is the exact scene label, and its prompt is a concise visual brief.
 - The brief must depict the SPECIFIC thing that scene's narration is about — match
   the subject of those 2-4 sentences exactly, not the video's general topic.
 - Visual brief must describe what should be visible on screen, not what the narrator says.
 - Lead with a real-world subject. Prefer photorealistic / documentary / natural light
   cues over "cinematic AI art", neon, glow, or dark gradient aesthetics.
+- When the same people appear in several scenes, repeat the same short description every time
+  (age, nationality, clothing, e.g. `24-year-old Indian man, blue checked shirt`) and name the
+  place, so they look like one story. Show at most two people clearly per picture.
 - Use concrete subjects, actions, setting, mood, camera framing, and domain-specific objects.
 - Avoid vague phrases like "relevant to topic" or "about this subject".
 - DO NOT include text overlays, captions, logos, watermarks, or UI screenshots unless the topic truly requires them.

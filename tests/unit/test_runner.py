@@ -168,3 +168,25 @@ def test_discard_dir_guard(tmp_path):
         with pytest.raises(ValueError):
             store.discard_dir(bad)
     assert runs.exists()
+
+
+def test_stop_after_leaves_run_resumable(tmp_path):
+    store = RunStore(tmp_path / "runs")
+    ctx = make_ctx(store.create(NOW))
+    s1, s2 = FakeStage("a"), FakeStage("b")
+    assert Pipeline([s1, s2]).run(ctx, stop_after="a") == "stopped"
+    assert s2.calls == 0 and store.latest_unfinished().status == "running"
+    # Already past the stop point: still must not run anything further.
+    assert Pipeline([s1, s2]).run(ctx, stop_after="a") == "stopped"
+    assert (s1.calls, s2.calls) == (1, 0)
+    assert Pipeline([s1, s2]).run(ctx) == "done"
+
+
+def test_stage_timings_recorded(tmp_path):
+    store = RunStore(tmp_path / "runs")
+    ctx = make_ctx(store.create(NOW))
+    with pytest.raises(RuntimeError):
+        Pipeline([FakeStage("a"), FakeStage("b", fail=True)]).run(ctx)
+    timings = store.latest_unfinished().timings
+    assert set(timings["a"]) == {"started_at", "finished_at"}
+    assert set(timings["b"]) == {"started_at"}

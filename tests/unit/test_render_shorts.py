@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from yt_video.media import render
+from yt_video.settings import Settings
 
 
 def _wav(path: Path, seconds: float, rate: int = 8000) -> Path:
@@ -58,3 +59,29 @@ def test_short_voice_keeps_its_own_duration(tmp_path, images):
 
 def test_cap_constant_is_175_seconds():
     assert render.SHORTS_MAX_DURATION_S == 175.0
+
+
+@pytest.mark.parametrize("kind", ["long", "shorts"])
+def test_both_videos_use_the_music_mix_and_clean_it_up(tmp_path, images, monkeypatch, kind):
+    voice = _wav(tmp_path / "v.wav", 2.0)
+    out = tmp_path / "out.mp4"
+    seen = {}
+
+    def fake_mix(voice_path, mix_path, settings):
+        return _wav(mix_path, 2.0)
+
+    def fake_write(clip, path, **kwargs):
+        seen["mixed"] = [p.name for p in tmp_path.glob("*.mix.wav")]
+        seen["duration"] = clip.audio.duration
+
+    monkeypatch.setattr(render, "add_background_music", fake_mix)
+    monkeypatch.setattr("moviepy.VideoClip.write_videofile", fake_write)
+    settings = Settings(_env_file=None)
+    if kind == "long":
+        render.create_video({"s0": 0.0, "s1": 1.0}, images, ["s0", "s1"], {}, "T", "", voice,
+                            out, [], settings)
+    else:
+        render.create_shorts_video(voice, images, [], out, settings)
+    assert seen == {"mixed": ["out.mix.wav"], "duration": pytest.approx(2.0)}
+    assert voice.exists()
+    assert not list(tmp_path.glob("*.mix.wav"))
