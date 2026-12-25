@@ -30,6 +30,22 @@ Prerequisites: Python 3.11+, `ffmpeg` on PATH, and the `claude` CLI logged in vi
 
 ---
 
+## Web UI
+
+```bash
+uv run --extra ui streamlit run streamlit_app.py
+```
+
+Opens at http://localhost:8501 and is reachable from this computer only.
+
+- **Create**: use the top trending topic, choose from the ranked topics and headlines, or write your own. Set any non-secret option, then run. Uploading is off unless you turn it on.
+- **Progress**: live stage-by-stage progress with image counts and render percentage. Stop, resume, or approve publishing.
+- **Videos**: watch past videos and read their scripts, images, reviews, costs and logs.
+
+Options changed in the UI apply to UI runs only and never edit `.env`; they are remembered in `state/ui_options.json`. Runs are background processes (`state/ui_job.json`, `state/ui_job.log`), so closing the browser does not stop them. Don't run the CLI and the UI at the same time: they share the single unfinished run.
+
+---
+
 ## CLI
 
 | Flag | Effect |
@@ -40,6 +56,8 @@ Prerequisites: Python 3.11+, `ffmpeg` on PATH, and the `claude` CLI logged in vi
 | `--no-upload` | Run everything except the YouTube upload |
 | `--claude-only` | Use only the Claude CLI provider (no OpenAI fallback) |
 | `--fetch-analytics` | Fetch YouTube Analytics for videos uploaded 48+ hours ago |
+| `--topics-only` | Find and rank topics, print them, and stop before writing the script |
+| `--topic TITLE [--angle TEXT]` | Use a ranked topic, or any topic of your own (skips discovery on a new run). Refused once the unfinished run has passed topic selection; add `--new` |
 | `--list-voices` | Print all Edge TTS voices and exit |
 | `--list-packaging` | Print the pending packaging variants and exit |
 | `--approve-packaging [--variant N]` | Approve pending packaging for public upload (optionally choose the 0-based variant) |
@@ -76,6 +94,8 @@ yt_video/
   memory/           tts_memory, analytics_memory (the two feedback loops)
   integrations/     trends (pytrends, RSS, yfinance news, X trends), youtube, x
   domain/           pure logic: formats, packaging, captions, sync, topics, text
+  ui/               web UI support: options, background jobs, progress, views
+streamlit_app.py    web UI entry point (pages in app_pages/)
 ```
 
 Pipeline flow:
@@ -153,7 +173,7 @@ But why now?...
 - Shorts (`SHORTS_ENABLED`): audio, background and captions share one capped duration (175 s).
 - X posting after a public upload (`X_*` keys, `X_DAILY_POST_LIMIT`, `X_POST_PUBLIC_ONLY`).
 
-Background music: drop tracks you may use commercially into `assets/music/` (`.mp3 .wav .m4a .aac .ogg .flac`). The first one is used, or set `BACKGROUND_MUSIC_TRACK`.
+Background music: drop tracks you may use commercially into `assets/music/` (`.mp3 .wav .m4a .aac .ogg .flac`). The first one is used, or set `BACKGROUND_MUSIC_TRACK`. It loops under the voice in the video and the Short, dips while someone speaks and rises in the gaps. `BACKGROUND_MUSIC_GAP_DB` (default `15`) sets how far below the voice it sits; higher is quieter. Sources and licences are listed in `assets/music/CREDITS.txt`.
 
 ---
 
@@ -206,6 +226,8 @@ Only one unfinished run exists at a time; use `--new` or `--restart` to move on.
 | `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | none | Cloudflare Workers AI |
 | `CLOUDFLARE_IMAGE_MODEL` | `@cf/black-forest-labs/flux-1-schnell` | Cloudflare image model |
 | `EDGE_TTS_VOICE` / `EDGE_TTS_RATE` / `EDGE_TTS_PITCH` | `en-IN-NeerjaNeural` / `-8%` / `+1Hz` | Voice |
+| `TTS_MAX_PAUSE_S` | `0.35` | Longest silence kept in the voiceover; `0` keeps the voice's own pauses |
+| `SHOW_FORMAT` | `auto` | Video style: `story` (4 to 6 minutes, one story), `trend_vs_reality`, `what_changed`, `one_thing`, `numbers`, `comeback` |
 | `PACKAGING_REQUIRE_APPROVAL` | `false` | Gate public uploads (exit code 3) |
 | `CHANNEL_PRIMARY_NICHE` | none | Comma-separated niche keywords |
 | `STATE_DIR` / `RUNS_DIR` | `state` / `output/runs` | Storage locations |
@@ -217,6 +239,7 @@ Only one unfinished run exists at a time; use `--new` or `--restart` to move on.
 ```bash
 uv sync --extra whisper   # faster-whisper local transcription (~145 MB base model)
 uv sync --extra clip      # torch + transformers for CLIP verification (~600 MB)
+uv sync --extra ui        # Streamlit web UI
 uv sync --extra all
 ```
 

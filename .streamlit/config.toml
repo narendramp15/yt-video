@@ -1,0 +1,10 @@
+[server]
+# This app can publish to YouTube: never expose it to the network.
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# No "Deploy" button: this app only works on the machine that makes the videos.
+toolbarMode = "viewer"

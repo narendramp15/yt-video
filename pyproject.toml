@@ -48,10 +48,17 @@ clip = [
     "torch>=2.0.0",
     "transformers>=4.40.0",
 ]
+# Local web UI (topic selection, options, progress).
+ui = [
+    "streamlit>=1.68",
+    "psutil>=5.9",
+]
 all = [
     "faster-whisper>=1.0.0",
     "torch>=2.0.0",
     "transformers>=4.40.0",
+    "streamlit>=1.68",
+    "psutil>=5.9",
 ]
 
 [dependency-groups]
