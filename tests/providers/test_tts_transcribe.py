@@ -153,6 +153,24 @@ def test_edge_tts_falls_back_to_openai_after_three_attempts(tmp_path, monkeypatc
     assert sleeps == [5, 10]  # no pointless wait after the last attempt
 
 
+def test_edge_tts_missing_dependency_is_not_retried(monkeypatch, tmp_path):
+    calls: list[str] = []
+    sleeps: list[float] = []
+
+    async def missing(text, voice, out, rate, pitch):
+        calls.append(text)
+        raise ModuleNotFoundError("No module named 'edge_tts'")
+
+    monkeypatch.setattr(tts, "_edge_save", missing)
+    monkeypatch.setattr(tts, "_sleep", sleeps.append)
+
+    with pytest.raises(ModuleNotFoundError):
+        tts._edge_save_with_retry("hi", "voice", tmp_path / "a.mp3", "+0%", "+0Hz")
+
+    assert calls == ["hi"]
+    assert sleeps == []
+
+
 def test_edge_tts_retries_only_the_failed_chunk(tmp_path, monkeypatch):
     from yt_video.providers import tts
     from yt_video.settings import Settings

@@ -144,6 +144,8 @@ def _edge_save_with_retry(text: str, voice: str, out: Path, rate: str, pitch: st
         try:
             asyncio.run(_edge_save(text, voice, out, rate, pitch))
             return
+        except ImportError:
+            raise  # a missing package will not appear on retry
         except Exception as exc:
             if attempt == _EDGE_ATTEMPTS:
                 raise
